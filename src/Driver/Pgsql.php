@@ -37,9 +37,14 @@ final class Pgsql implements Driver
         $connection = $this->connect();
         [$sql, $ordered] = Quoter::positional($sql, $params);
 
+        // @: отказ SQL — не «сбой PHP», а значение: ниже проверяется
+        // $result === false и бросается ExecutionException/ConnectionException
+        // с текстом ошибки. Без @ pg_query* поднимает E_WARNING, и любой
+        // error-handler (Sentry) превращает штатно обработанный отказ в
+        // отдельное событие раньше, чем исключение долетит до catch.
         $result = $ordered === []
-            ? pg_query($connection, $sql)
-            : pg_query_params($connection, $sql, $ordered);
+            ? @pg_query($connection, $sql)
+            : @pg_query_params($connection, $sql, $ordered);
 
         if ($result === false) {
             if (pg_connection_status($connection) !== PGSQL_CONNECTION_OK) {
