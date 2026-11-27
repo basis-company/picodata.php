@@ -35,6 +35,15 @@ final class Pgsql implements Driver
     public function statement(string $sql, array $params = []): Result
     {
         $connection = $this->connect();
+        if (pg_connection_status($connection) !== PGSQL_CONNECTION_OK || pg_connection_busy($connection)) {
+            // Соединение пережило обрыв/таймаут: libpq считает предыдущий
+            // запрос незавершённым, и pg_query* на нём эмитит notice
+            // "Cannot set connection to blocking mode" (E_NOTICE через
+            // error-handler — событие в GlitchTip на каждом вызове).
+            // Сбрасываем handle: следующий connect поднимает чистое соединение.
+            $this->connection = null;
+            $connection = $this->connect();
+        }
         [$sql, $ordered] = Quoter::positional($sql, $params);
 
         // @: отказ SQL — не «сбой PHP», а значение: ниже проверяется
@@ -107,7 +116,12 @@ final class Pgsql implements Driver
             throw new InvalidException('PHP extension "pgsql" is required by the pgsql driver');
         }
 
-        $connection = @pg_connect($this->dsn);
+        // FORCE_NEW: pg_connect() переиспользует живой handle того же DSN в
+        // пределах запроса. После сброса $this->connection сломанное
+        // соединение ещё держит вызывающий кадр (statement()), и без флага
+        // connect() вернул бы тот же мёртвый/занятый handle — сброс стал бы
+        // no-op.
+        $connection = @pg_connect($this->dsn, PGSQL_CONNECT_FORCE_NEW);
         if ($connection === false) {
             throw new ConnectionException('Unable to connect to picodata: ' . self::redact($this->dsn));
         }
