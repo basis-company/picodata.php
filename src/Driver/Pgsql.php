@@ -35,12 +35,14 @@ final class Pgsql implements Driver
     public function statement(string $sql, array $params = []): Result
     {
         $connection = $this->connect();
-        if (pg_connection_status($connection) !== PGSQL_CONNECTION_OK || pg_connection_busy($connection)) {
+        // @: сам health-check эмитит то же notice "Cannot set connection to
+        // blocking mode" на сломанном соединении — это и есть сигнал, ради
+        // которого он вызван, а не сбой PHP. Без @ error-handler Sentry
+        // превращает его в отдельное событие на каждый statement.
+        if (@pg_connection_status($connection) !== PGSQL_CONNECTION_OK || @pg_connection_busy($connection)) {
             // Соединение пережило обрыв/таймаут: libpq считает предыдущий
-            // запрос незавершённым, и pg_query* на нём эмитит notice
-            // "Cannot set connection to blocking mode" (E_NOTICE через
-            // error-handler — событие в GlitchTip на каждом вызове).
-            // Сбрасываем handle: следующий connect поднимает чистое соединение.
+            // запрос незавершённым. Сбрасываем handle: следующий connect
+            // поднимает чистое соединение.
             $this->connection = null;
             $connection = $this->connect();
         }
